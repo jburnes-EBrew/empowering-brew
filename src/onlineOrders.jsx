@@ -67,9 +67,10 @@ export function useOnlineOrders(state, setState) {
       setError('');
       setLastContact(new Date().toISOString());
       // A sale recorded while the sheet could not be reached: finish marking it picked up.
+      // Orders paid before they were ready wait for Handed over instead.
       for (const order of incoming) {
         const sale = saleForOrder(sales, order.id);
-        if (sale) callLink(link, 'status', { id: order.id, status: 'picked-up', saleId: sale.id }).catch(() => {});
+        if (sale && order.status === 'ready') callLink(link, 'status', { id: order.id, status: 'picked-up', saleId: sale.id }).catch(() => {});
       }
     } catch (problem) {
       setError(problem.message);
@@ -129,10 +130,10 @@ export function OrdersButton({ orders, onOpen }) {
   </button>;
 }
 
-function OrderCard({ order, now, children }) {
+function OrderCard({ order, now, paid, children }) {
   return <article className={`order-card status-${order.status}`}>
     <div className="order-card-main">
-      <span className="order-status">{STATUS_LABELS[order.status]}</span>
+      <span className="order-status">{paid ? 'Paid · Making' : STATUS_LABELS[order.status]}</span>
       <strong className="order-drink">{order.drink}</strong>
       {orderDetails(order).length > 0 && <span className="order-details">{orderDetails(order).join(' · ')}</span>}
       <span className="order-who"><b>{order.name}</b> · {pickupText(order, now)} · ${Number(order.price || 0).toFixed(2)}</span>
@@ -153,7 +154,8 @@ export function NewOrderAlert({ orders, onShowAll }) {
   </Modal>;
 }
 
-// The list of orders waiting, in pickup order. "Paid — record sale" records it like any sale.
+// The list of orders waiting, in pickup order. "Paid — record sale" records it like any sale;
+// an order paid before it's ready stays here until Handed over.
 export function OrdersPanel({ state, orders, onRecord, onClose }) {
   const [now, setNow] = useState(() => new Date());
   const [confirming, setConfirming] = useState(null);
@@ -171,8 +173,10 @@ export function OrdersPanel({ state, orders, onRecord, onClose }) {
       : <div className="order-list">{orders.orders.map((order) => {
         const parts = orderSaleParts(state, order);
         const recorded = saleForOrder(state.sales, order.id);
-        return <OrderCard key={order.id} order={order} now={now}>
-          {recorded ? <span className="order-note">Sale recorded. Updating the order sheet…</span> : <>
+        const paidEarly = recorded && order.status !== 'ready';
+        return <OrderCard key={order.id} order={order} now={now} paid={paidEarly}>
+          {paidEarly ? <><span className="order-note">Paid. Make the drink, then hand it over.</span><button className="button primary" onClick={() => orders.setStatus(order, 'picked-up', { saleId: recorded.id })}>Handed over</button></>
+            : recorded ? <span className="order-note">Sale recorded. Updating the order sheet…</span> : <>
             {order.status === 'new' && <button className="button primary" onClick={() => orders.setStatus(order, 'making')}>Start making</button>}
             {order.status === 'making' && <button className="button primary" onClick={() => orders.setStatus(order, 'ready')}>Ready</button>}
             {parts.problem

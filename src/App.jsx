@@ -96,11 +96,16 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
 
   // An online order is paid for at pickup and recorded like any sale, with the order's own
   // flavor, changes and decaf. The Decaf and Student drink toggles are left for the next tapped drink.
+  // Paid before the drink is ready: it stays on the list with its details until Handed over.
   const recordOrder = (order, { product, option, changes, decaf: orderDecaf }) => {
     const sale = makeSale(state, product, option, changes, { decaf: orderDecaf, orderId: order.id });
     setState((current) => ({ ...current, sales: [...current.sales, sale] }));
     setLastSaleId(sale.id);
     setMessage(`Online order for ${order.name}: ${[productLabel(state, product), option, ...changes, orderDecaf && 'Decaf'].filter(Boolean).join(' · ')} recorded`);
+    if (order.status !== 'ready') {
+      if (order.status === 'new') orders.setStatus(order, 'making');
+      return;
+    }
     orders.setStatus(order, 'picked-up', { saleId: sale.id });
     setOrdersOpen(false);
   };
@@ -117,9 +122,11 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   // Undo only reaches the sale just recorded on this screen, and keeps it in the log as voided.
   const undo = () => {
     if (!lastSaleId) return;
-    // Undoing an online order's sale puts the order back on the list as ready.
+    // Undoing an online order's sale puts the order back on the list as ready. An order paid
+    // before it was ready never left the list, so it stays as it is.
     const orderId = state.sales.find((sale) => sale.id === lastSaleId)?.orderId;
-    if (orderId) orders.setStatus({ id: orderId }, 'ready');
+    const stillListed = orders.orders.some((order) => order.id === orderId && order.status !== 'ready');
+    if (orderId && !stillListed) orders.setStatus({ id: orderId }, 'ready');
     setState((current) => ({ ...current, sales: current.sales.map((sale) => sale.id === lastSaleId ? { ...sale, voidedAt: new Date().toISOString() } : sale) }));
     setLastSaleId(null);
     setMessage('Last sale removed');
