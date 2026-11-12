@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BackIcon, CheckIcon, ClipboardIcon, DownloadIcon, DrinkIcon, HeatIcon, LockIcon, MinusIcon, PlusIcon, SnowIcon, UndoIcon } from './icons';
 import { saveState, hashPin, uid } from './storage';
 import { changeChoices, currentRecipe } from './estimates';
-import { backupDue, dateStamp, salesCsvRows, saveFile, toCsv } from './backup';
+import { backupDue, dateStamp, fullBackupText, saveFile } from './backup';
 import { INVENTORY_CATEGORIES, SPECIAL_MENU_ID } from './data';
 import { Brand, Credit, LogoFull, Modal, oneLine, prettyTemperature, productLabel, specialName, todayLabel } from './ui';
 import { additionsFor, isDrink as isDrinkIn, makeSale, salesSlots } from './sales';
@@ -132,11 +132,12 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
     setMessage('Last sale removed');
   };
 
+  // Students save the daily backup, so it's the full backup: everything Restore needs, sales included.
   const saveBackup = async () => {
     const savedAt = new Date().toISOString();
-    if (!await saveFile(`empowering-brew-sales-${dateStamp()}.csv`, toCsv(salesCsvRows(state.sales)), 'text/csv')) return;
+    if (!await saveFile(`empowering-brew-full-backup-${dateStamp()}.json`, fullBackupText(state), 'application/json')) return;
     setState((current) => ({ ...current, settings: { ...current.settings, lastSalesBackupAt: savedAt } }));
-    setMessage('Backup saved');
+    setMessage('Full backup saved');
   };
 
   const pending = [decaf && 'decaf', studentDrink && 'a free student drink ($0)'].filter(Boolean);
