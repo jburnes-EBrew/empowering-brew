@@ -963,7 +963,8 @@ function BusyTimes({ state, section }) {
     const end = new Date(start); end.setDate(end.getDate() + 7);
     return state.sales.filter((sale) => new Date(sale.soldAt) >= start && new Date(sale.soldAt) < end);
   }, [state.sales, start]);
-  const busy = useMemo(() => busyTimes(sales.filter((sale) => !sale.studentDrink && onOpenDay(sale)), slotMinutes, SHOP_HOURS), [sales, slotMinutes]);
+  const cardItems = useMemo(() => new Set(state.menuItems.filter((entry) => entry.kind === 'card').map((entry) => entry.id)), [state.menuItems]);
+  const busy = useMemo(() => busyTimes(sales.filter((sale) => !sale.studentDrink && !cardItems.has(sale.menuItemId) && onOpenDay(sale)), slotMinutes, SHOP_HOURS), [sales, slotMinutes, cardItems]);
   const days = WEEKDAYS.map((_, index) => SHOP_HOURS.days.includes(index));
   const shade = (count) => count ? { background: `rgba(4, 107, 177, ${0.12 + 0.78 * count / busy.max})`, color: count / busy.max > 0.5 ? 'white' : undefined } : undefined;
   const chip = (on, label, onClick) => <button type="button" className={`chip ${on ? 'selected' : ''}`} aria-pressed={on} onClick={onClick}>{label}</button>;
@@ -975,7 +976,7 @@ function BusyTimes({ state, section }) {
     <tbody>{busy.slots.map((slot) => <tr key={slot.startMinutes}><td>{clockLabel(slot.startMinutes)}</td>{slot.days.map((count, index) => days[index] && <td key={index} style={shade(count)}>{count || ''}</td>)}<td><strong>{slot.total || ''}</strong></td></tr>)}</tbody>
   </table>;
   return <ReportSection {...section} action={<button className="button secondary" onClick={() => setPrinting(true)} disabled={!busy.slots.length}><DownloadIcon size={20} /> Print or save PDF</button>} title="Busy times" summary={busy.busiest ? `Busiest (${BUSY_SCOPES.find(([key]) => key === scope)[1].toLowerCase()}): ${WEEKDAYS[busy.busiest.day]}${start ? '' : 's'}, ${clockLabel(busy.busiest.startMinutes)}` : 'No sales yet'}>
-    <p className="subheading-help">Drinks and treats sold in each {slotMinutes === 30 ? 'half hour' : 'hour'}, by the time they were rung up. Darker squares are busier; use them to plan who works when and when to prep. Free student drinks are left out. Shows open hours (10 AM–2 PM, Mon, Tue, Thu, Fri); a sale outside those hours adds its own row. Sales on closed days are left out.</p>
+    <p className="subheading-help">Drinks and treats sold in each {slotMinutes === 30 ? 'half hour' : 'hour'}, by the time they were rung up. Darker squares are busier; use them to plan who works when and when to prep. Free student drinks and punch cards sold are left out. Shows open hours (10 AM–2 PM, Mon, Tue, Thu, Fri); a sale outside those hours adds its own row. Sales on closed days are left out.</p>
     <div className="filter-chips">
       {BUSY_SCOPES.map(([key, label]) => <React.Fragment key={key}>{chip(scope === key, label, () => setScope(key))}</React.Fragment>)}<span className="chip-gap" aria-hidden="true" />
       {chip(slotMinutes === 30, 'Half hours', () => setSlotMinutes(30))}{chip(slotMinutes === 60, 'Hours', () => setSlotMinutes(60))}
@@ -989,7 +990,7 @@ function BusyTimes({ state, section }) {
         <header className="report-sheet-head"><SheetLogo /><div><h1>Busy Times</h1><p><b>{start ? `${scopeLabel} (week of ${dayLabel(start)})` : 'All weeks'}</b> · by {slotMinutes === 30 ? 'half hour' : 'hour'}</p></div></header>
         <p className="report-lede">Drinks and treats sold in each {slotMinutes === 30 ? 'half hour' : 'hour'}. Darker squares are busier. {busiest}</p>
         {table}
-        <p className="report-note">Open hours: 10 AM–2 PM, Mon, Tue, Thu, Fri. Free student drinks and sales on closed days are left out.</p>
+        <p className="report-note">Open hours: 10 AM–2 PM, Mon, Tue, Thu, Fri. Free student drinks, punch cards sold and sales on closed days are left out.</p>
       </article>
     </PrintPage>}
   </ReportSection>;

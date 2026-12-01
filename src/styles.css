@@ -103,6 +103,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .punch-choice span { font-size: 1rem; line-height: 1.4; color: var(--muted); }
 .punch-choice:active { border-color: var(--accent); background: var(--iced-soft); }
 @media (max-width: 640px) { .punch-choices { grid-template-columns: 1fr; } }
+.card-count { display: flex; justify-content: center; align-items: center; gap: 16px; margin: 8px 0 12px; }
+.card-count button { width: 72px; height: 72px; border: 2px solid var(--line); border-radius: 16px; background: white; color: var(--headers); display: grid; place-items: center; cursor: pointer; }
+.card-count button:active { background: var(--iced-soft); }
+.card-count input { width: 130px; height: 72px; border: 3px solid var(--accent); border-radius: 16px; text-align: center; font-size: 2.2rem; font-weight: 800; color: var(--headers); }
+.card-total { text-align: center; font-size: 1.2rem; margin: 0 0 14px; color: var(--espresso); }
 .undo-button:disabled { color: #9aa5b4; background: #e3e8ef; cursor: default; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(10, 46, 102, .5); display: grid; place-items: center; padding: 22px; }

@@ -70,7 +70,7 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   const [temperature, setTemperature] = useState('hot');
   const [message, setMessage] = useState('Ready to record a sale');
   const [optionProduct, setOptionProduct] = useState(null);
-  const [lastSaleId, setLastSaleId] = useState(null);
+  const [lastSaleIds, setLastSaleIds] = useState([]);
   const [decaf, setDecaf] = useState(false);
   const [studentDrink, setStudentDrink] = useState(false);
   const [punchCard, setPunchCard] = useState(false);
@@ -91,7 +91,7 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
     const punched = punchCard && isDrink(product);
     const sale = makeSale(state, product, option, changes, { decaf: madeDecaf, studentDrink: free, punchCard: punched });
     setState((current) => ({ ...current, sales: [...current.sales, sale] }));
-    setLastSaleId(sale.id);
+    setLastSaleIds([sale.id]);
     if (madeDecaf) setDecaf(false);
     if (free) setStudentDrink(false);
     if (punched) setPunchCard(false);
@@ -101,10 +101,17 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   // A drink is either a free student drink or paid with a punch, never both.
   const toggleStudentDrink = () => { setStudentDrink(!studentDrink); setPunchCard(false); };
   const usePunch = () => { setPunchCard(true); setStudentDrink(false); setPunchChoiceOpen(false); };
-  const sellPunchCard = () => {
+  // Cards are often bought several at a time. Each card is its own sale, so cards sold and
+  // punches still owed stay simple counts; Undo takes back the whole batch.
+  const sellPunchCards = (count) => {
     const card = state.products.find((product) => product.id === PUNCH_CARD_PRODUCT_ID);
     setPunchChoiceOpen(false);
-    if (card) recordSale(card);
+    if (!card || !(count >= 1)) return;
+    const soldAt = new Date().toISOString();
+    const sales = Array.from({ length: count }, () => makeSale(state, card, null, [], { soldAt }));
+    setState((current) => ({ ...current, sales: [...current.sales, ...sales] }));
+    setLastSaleIds(sales.map((sale) => sale.id));
+    setMessage(`${count} ${count === 1 ? 'punch card' : 'punch cards'} sold · $${(card.price * count).toFixed(2)} recorded`);
   };
   const punchCardProduct = state.products.find((product) => product.id === PUNCH_CARD_PRODUCT_ID && product.active && state.menuItems.some((entry) => entry.id === product.menuItemId && entry.active));
 
@@ -115,7 +122,7 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   const recordOrder = (order, { product, option, changes, decaf: orderDecaf }, { punchCard: punched = false } = {}) => {
     const sale = makeSale(state, product, option, changes, { decaf: orderDecaf, punchCard: punched, orderId: order.id });
     setState((current) => ({ ...current, sales: [...current.sales, sale] }));
-    setLastSaleId(sale.id);
+    setLastSaleIds([sale.id]);
     setMessage(`Online order for ${order.name}: ${[productLabel(state, product), option, ...changes, orderDecaf && 'Decaf', sale.punchCard && 'Punch card ($0)'].filter(Boolean).join(' · ')} recorded`);
     if (order.status !== 'ready') {
       if (order.status === 'new') orders.setStatus(order, 'making');
@@ -136,15 +143,17 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
 
   // Undo only reaches the sale just recorded on this screen, and keeps it in the log as voided.
   const undo = () => {
-    if (!lastSaleId) return;
+    if (!lastSaleIds.length) return;
     // Undoing an online order's sale puts the order back on the list as ready. An order paid
     // before it was ready never left the list, so it stays as it is.
-    const orderId = state.sales.find((sale) => sale.id === lastSaleId)?.orderId;
+    const orderId = state.sales.find((sale) => sale.id === lastSaleIds[0])?.orderId;
     const stillListed = orders.orders.some((order) => order.id === orderId && order.status !== 'ready');
     if (orderId && !stillListed) orders.setStatus({ id: orderId }, 'ready');
-    setState((current) => ({ ...current, sales: current.sales.map((sale) => sale.id === lastSaleId ? { ...sale, voidedAt: new Date().toISOString() } : sale) }));
-    setLastSaleId(null);
-    setMessage('Last sale removed');
+    const undone = new Set(lastSaleIds);
+    const at = new Date().toISOString();
+    setState((current) => ({ ...current, sales: current.sales.map((sale) => undone.has(sale.id) ? { ...sale, voidedAt: at } : sale) }));
+    setLastSaleIds([]);
+    setMessage(lastSaleIds.length > 1 ? `Last ${lastSaleIds.length} sales removed` : 'Last sale removed');
   };
 
   // Students save the daily backup, so it's the full backup: everything Restore needs, sales included.
@@ -180,34 +189,49 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
           : <div className="grid-placeholder" aria-hidden="true" key={menuItem.id} />)}
       </div>
     </section>
-    <footer className={`confirmation-rail ${lastSaleId ? 'has-sale' : ''}`} aria-live="polite">
+    <footer className={`confirmation-rail ${lastSaleIds.length ? 'has-sale' : ''}`} aria-live="polite">
       <div className="confirmation-message"><span className="confirm-icon"><CheckIcon size={28} /></span><strong>{pending.length ? `Next drink: ${pending.join(' + ')}` : message}</strong></div>
       <div className="rail-actions">
         {punchCardProduct && <button className={`decaf-button punch-button ${punchCard ? 'on' : ''}`} aria-pressed={punchCard} onClick={() => punchCard ? setPunchCard(false) : setPunchChoiceOpen(true)}>{punchCard ? 'Punch card ✓' : 'Punch card'}</button>}
         <button className={`decaf-button student-button ${studentDrink ? 'on' : ''}`} aria-pressed={studentDrink} onClick={toggleStudentDrink}>{studentDrink ? 'Student drink ✓' : 'Student drink'}</button>
         <button className={`decaf-button ${decaf ? 'on' : ''}`} aria-pressed={decaf} onClick={() => setDecaf(!decaf)}>{decaf ? 'Decaf ✓' : 'Decaf'}</button>
         {due && <button className="backup-button" onClick={saveBackup}><DownloadIcon size={23} /> Save backup</button>}
-        <button className="undo-button" disabled={!lastSaleId} onClick={undo}><UndoIcon size={25} /> Undo</button>
+        <button className="undo-button" disabled={!lastSaleIds.length} onClick={undo}><UndoIcon size={25} /> Undo</button>
       </div>
     </footer>
-    {punchChoiceOpen && punchCardProduct && <PunchCardChoice price={punchCardProduct.price} onUse={usePunch} onSell={sellPunchCard} onClose={() => setPunchChoiceOpen(false)} />}
+    {punchChoiceOpen && punchCardProduct && <PunchCardChoice price={punchCardProduct.price} onUse={usePunch} onSell={sellPunchCards} onClose={() => setPunchChoiceOpen(false)} />}
     {ordersOpen && <OrdersPanel state={state} orders={orders} onRecord={recordOrder} onClose={() => setOrdersOpen(false)} />}
     {!ordersOpen && !optionProduct && orders.alerts.length > 0 && <NewOrderAlert orders={orders} onShowAll={() => { orders.dismissAlerts(); setOrdersOpen(true); }} />}
     {optionProduct && <DrinkPicker title={productLabel(state, optionProduct.product)} options={optionProduct.product.options || []} choices={optionProduct.choices} onClose={() => setOptionProduct(null)} onRecord={(option, changes) => { recordSale(optionProduct.product, option, changes); setOptionProduct(null); }} />}
   </main>;
 }
 
-// Two big choices: punch a card for this drink, or sell a new card.
+// Two big choices: punch a card for this drink, or sell new cards (then how many).
 function PunchCardChoice({ price, onUse, onSell, onClose }) {
+  const [count, setCount] = useState(null);
+  if (count != null) {
+    const valid = Number.isInteger(count) && count >= 1;
+    return <Modal title="Sell punch cards" onClose={onClose} wide>
+      <h3 className="picker-heading">How many punch cards were sold?</h3>
+      <div className="card-count">
+        <button type="button" onClick={() => setCount(Math.max(1, (count || 1) - 1))} aria-label="One less card"><MinusIcon size={30} /></button>
+        <input inputMode="numeric" pattern="[0-9]*" value={count || ''} onChange={(event) => setCount(Number(event.target.value.replace(/\D/g, '')) || 0)} aria-label="Number of punch cards" />
+        <button type="button" onClick={() => setCount((count || 0) + 1)} aria-label="One more card"><PlusIcon size={30} /></button>
+      </div>
+      <p className="card-total">{valid ? <>{count} × ${price.toFixed(2)} = <strong>${(count * price).toFixed(2)}</strong></> : 'Enter how many cards.'}</p>
+      <button className="button primary full-button record-button" disabled={!valid} onClick={() => onSell(count)}>{valid ? `Record ${count} ${count === 1 ? 'punch card' : 'punch cards'} · $${(count * price).toFixed(2)}` : 'Enter how many cards'}</button>
+      <button className="button secondary full-button" onClick={() => setCount(null)}>Back</button>
+    </Modal>;
+  }
   return <Modal title="Punch card" onClose={onClose} wide>
     <div className="punch-choices">
       <button className="punch-choice" onClick={onUse}>
         <strong>Use a punch</strong>
         <span>Punch one snowflake on their card. Then tap the drink. It is recorded as $0.</span>
       </button>
-      <button className="punch-choice" onClick={onSell}>
-        <strong>Sell a new punch card</strong>
-        <span>Take ${price.toFixed(2)}. The card is good for {PUNCHES_PER_CARD} drinks.</span>
+      <button className="punch-choice" onClick={() => setCount(1)}>
+        <strong>Sell punch cards</strong>
+        <span>${price.toFixed(2)} each. Each card is good for {PUNCHES_PER_CARD} drinks. Next you enter how many.</span>
       </button>
     </div>
     <button className="button secondary full-button" onClick={onClose}>Cancel</button>
