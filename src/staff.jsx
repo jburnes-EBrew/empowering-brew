@@ -6,6 +6,7 @@ import { dateStamp, fullBackupText, parseFullBackup, salesCsvRows, saveFile, toC
 import { INVENTORY_CATEGORIES, SHOP_HOURS, SPECIAL_MENU_ID, optionLabel } from './data';
 import { ESTIMATE_LABELS, MEASURES, bakeryReport, finalizedCounts, overUnderReport, reorderList, busyTimes, clockLabel, currentRecipe, estimateUsage, formatNumber, formatRange, inventoryBalances, lineQuantity, onOpenDay, recipeHistory, weekStart, weeklyReport } from './estimates';
 import { OnlineOrdersPanel } from './onlineOrders';
+import { punchCardTotals } from './sales';
 import { Brand, Credit, Modal, SectionHeading, dayLabel, menuItemFor, oneLine, prettyTemperature, productLabel, productName, timeLabel } from './ui';
 
 const TABS = ['products', 'recipes', 'inventory', 'reports', 'history'];
@@ -111,7 +112,7 @@ function ProductEditor({ state, menuItem, onSave, onClose }) {
   });
   const recipeKeys = (temperature) => state.recipes.filter((recipe) => !recipe.supersededAt && recipe.temperature === temperature);
   const setVariant = (temperature, patch) => setVariants((current) => current.map((variant) => variant.temperature === temperature ? { ...variant, ...patch } : variant));
-  const shown = variants.filter((variant) => draft.kind === 'food' ? variant.temperature === 'none' : variant.temperature !== 'none');
+  const shown = variants.filter((variant) => draft.kind === 'drink' ? variant.temperature !== 'none' : variant.temperature === 'none');
   const submit = (event) => {
     event.preventDefault();
     const name = draft.name.trim();
@@ -124,7 +125,9 @@ function ProductEditor({ state, menuItem, onSave, onClose }) {
     <form className="stack-form" onSubmit={submit}>
       <div className="form-grid">
         <label>Button name<textarea required rows="2" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /><small className="field-help">Press Return to choose where the name wraps on the button.</small></label>
-        <label>Type<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value })}><option value="drink">Drink (hot and/or iced)</option><option value="food">Food or other (no temperature)</option></select></label>
+        {draft.kind === 'card'
+          ? <label>Type<select value="card" disabled><option value="card">Punch card (sold with the Punch card button)</option></select></label>
+          : <label>Type<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value })}><option value="drink">Drink (hot and/or iced)</option><option value="food">Food or other (no temperature)</option></select></label>}
       </div>
       <label>Review note<textarea rows="2" value={draft.reviewNote} onChange={(event) => setDraft({ ...draft, reviewNote: event.target.value })} placeholder="Clear this once the name has been checked" /></label>
       {shown.map((variant) => <fieldset key={variant.temperature} className={`variant-fieldset ${variant.temperature}`}>
@@ -154,7 +157,8 @@ function RecipesTab({ state, setState, staffName }) {
   const recipes = state.recipes.filter((recipe) => !recipe.supersededAt);
   const statuses = Object.fromEntries(recipes.map((recipe) => [recipe.recipeKey, estimateUsage(recipe, state.inventory)]));
   const ready = recipes.filter((recipe) => statuses[recipe.recipeKey].status === 'complete').length;
-  const unlinked = state.products.filter((product) => product.active && !currentRecipe(state.recipes, product.recipeKey));
+  // Punch cards use no ingredients, so they never need a recipe.
+  const unlinked = state.products.filter((product) => product.active && menuItemFor(state, product)?.kind !== 'card' && !currentRecipe(state.recipes, product.recipeKey));
 
   // Saves each draft as a new version and closes out the version it replaces.
   const save = (drafts, linkProductId) => {
@@ -691,6 +695,7 @@ function ReportsTab({ state, setState, orders, staffName }) {
   const revenue = report.sales.reduce((sum, sale) => sum + (sale.price || 0), 0);
   const exportCsv = () => saveFile(`empowering-brew-sales-week-of-${dateStamp(report.start)}.csv`, toCsv(salesCsvRows(report.sales)), 'text/csv');
   const sections = useOpenReports();
+  const punches = useMemo(() => punchCardTotals(state), [state.sales, state.menuItems]);
   const weekNav = <div className="week-nav"><button className="button secondary" onClick={() => shift(-1)}><BackIcon size={20} /> Previous</button><strong>Week of {dayLabel(report.start)}</strong><button className="button secondary" onClick={() => shift(1)}>Next <span className="flip"><BackIcon size={20} /></span></button></div>;
   const allOpen = sections.open.length === REPORT_IDS.length;
   return <>
@@ -700,13 +705,14 @@ function ReportsTab({ state, setState, orders, staffName }) {
     <div className="report-list-head"><h2>Reports</h2><button className="button secondary" onClick={() => sections.setOpen(allOpen ? [] : REPORT_IDS)}>{allOpen ? 'Close all' : 'Open all'}</button></div>
     <ReorderList state={state} section={sections.props('reorder')} />
     <OverUnder state={state} section={sections.props('over-under')} />
-    <ReportSection {...sections.props('sales')} title="Weekly sales" summary={`Week of ${dayLabel(report.start)} · ${report.sales.length} sold · $${revenue.toFixed(2)}`} description="Same layout as the Empowering Brew Weekly Coffee Sales sheet. Hot and iced are counted separately. Open days only (Mon, Tue, Thu, Fri); sales on closed days are left out." action={<button className="button secondary" onClick={exportCsv} disabled={!report.sales.length}><DownloadIcon size={20} /> Export CSV</button>}>
+    <ReportSection {...sections.props('sales')} title="Weekly sales" summary={`Week of ${dayLabel(report.start)} · ${report.itemsSold} sold · $${revenue.toFixed(2)}`} description="Same layout as the Empowering Brew Weekly Coffee Sales sheet. Hot and iced are counted separately. Open days only (Mon, Tue, Thu, Fri); sales on closed days are left out. Sales at menu price includes punch cards sold; drinks paid with a punch are $0 because the card was paid for when it was sold." action={<button className="button secondary" onClick={exportCsv} disabled={!report.sales.length}><DownloadIcon size={20} /> Export CSV</button>}>
     {weekNav}
-    <div className="stat-row"><div><span>Drinks and treats sold</span><strong>{report.sales.length}</strong></div><div><span>Sales at menu price</span><strong>${revenue.toFixed(2)}</strong></div><div><span>Free student drinks</span><strong>{report.sales.filter((sale) => sale.studentDrink).length}</strong></div><div><span>Sales without a complete estimate</span><strong>{report.withoutFullEstimate}</strong></div></div>
+    <div className="stat-row"><div><span>Drinks and treats sold</span><strong>{report.itemsSold}</strong></div><div><span>Sales at menu price</span><strong>${revenue.toFixed(2)}</strong></div><div><span>Free student drinks</span><strong>{report.sales.filter((sale) => sale.studentDrink).length}</strong></div><div><span>Sales without a complete estimate</span><strong>{report.withoutFullEstimate}</strong></div></div>
+    <div className="stat-row"><div><span>Punch cards sold</span><strong>{report.cardsSold}</strong></div><div><span>Drinks paid with a punch</span><strong>{report.punchDrinks}</strong></div><div><span>Punches still owed (all cards ever sold)</span><strong>{punches.owed}</strong></div></div>
     <div className="table-scroll"><table className="report-table">
       <thead><tr><th>Product</th>{WEEKDAYS.map((day, index) => showDays[index] && <th key={day}>{day}<small>{dayLabel(dates[index])}</small></th>)}<th>Total</th></tr></thead>
       <tbody>{report.rows.map((row) => <tr key={row.product.id}><td><span className={`temp-dot ${row.product.temperature}`} />{productLabel(state, row.product)}</td>{row.days.map((count, index) => showDays[index] && <td key={index}>{count || ''}</td>)}<td><strong>{row.total}</strong></td></tr>)}</tbody>
-      <tfoot><tr><td>Total</td>{totals.map((count, index) => showDays[index] && <td key={index}>{count}</td>)}<td>{report.sales.length}</td></tr></tfoot>
+      <tfoot><tr><td>Total</td>{totals.map((count, index) => showDays[index] && <td key={index}>{count}</td>)}<td>{report.itemsSold}</td></tr></tfoot>
     </table></div>
     <h3 className="subheading">Estimated ingredient usage this week</h3>
     {report.usage.length ? <div className="data-list">{report.usage.map((use) => <div className="data-row simple-row" key={`${use.itemName}-${use.unit}`}><span><strong>{use.itemName}</strong></span><span>{formatNumber(use.quantity)} {use.unit}</span></div>)}</div>
@@ -1095,7 +1101,7 @@ function HistoryTab({ state }) {
   const [filter, setFilter] = useState('all');
   const [limit, setLimit] = useState(150);
   const records = useMemo(() => [
-    ...state.sales.map((sale) => ({ kind: 'Sale', time: sale.soldAt, title: `${sale.productName}${sale.temperature === 'none' ? '' : ` · ${prettyTemperature(sale.temperature)}`}${sale.option ? ` · ${optionLabel(sale.option, sale.special)}` : ''}${sale.changes?.length ? ` · ${sale.changes.join(', ')}` : ''}${sale.decaf ? ' · Decaf' : ''}${sale.studentDrink ? ' · Student drink ($0)' : ''}`, detail: `${sale.voidedAt ? 'Undone at the register · ' : ''}${ESTIMATE_LABELS[sale.estimateStatus] || 'Not configured'}${sale.recipeVersionId ? ` · recipe ${sale.recipeVersionId}` : ''}${sale.usage?.length ? ` · ${sale.usage.map((use) => `${use.quantity} ${use.unit} ${use.itemName}`).join(', ')}` : ''}`, voided: !!sale.voidedAt })),
+    ...state.sales.map((sale) => ({ kind: 'Sale', time: sale.soldAt, title: `${sale.productName}${sale.temperature === 'none' ? '' : ` · ${prettyTemperature(sale.temperature)}`}${sale.option ? ` · ${optionLabel(sale.option, sale.special)}` : ''}${sale.changes?.length ? ` · ${sale.changes.join(', ')}` : ''}${sale.decaf ? ' · Decaf' : ''}${sale.studentDrink ? ' · Student drink ($0)' : ''}${sale.punchCard ? ' · Punch card ($0)' : ''}`, detail: `${sale.voidedAt ? 'Undone at the register · ' : ''}${ESTIMATE_LABELS[sale.estimateStatus] || 'Not configured'}${sale.recipeVersionId ? ` · recipe ${sale.recipeVersionId}` : ''}${sale.usage?.length ? ` · ${sale.usage.map((use) => `${use.quantity} ${use.unit} ${use.itemName}`).join(', ')}` : ''}`, voided: !!sale.voidedAt })),
     ...state.inventoryEvents.filter((event) => event.type !== 'opening').map((event) => ({ kind: 'Inventory', time: event.at, title: `${event.itemName || event.productName} · ${EVENT_LABELS[event.type] || event.type}`, detail: [event.type === 'bakery-excess' ? `${event.count} ${event.count === 1 ? 'item' : 'items'} made ${dayLabel(new Date(`${event.forDate}T12:00:00`))}` : event.type === 'count' ? `Estimated ${formatNumber(event.estimatedBefore)}, counted ${formatNumber(event.countedValue)} (${event.quantity > 0 ? '+' : ''}${formatNumber(event.quantity)})` : typeof event.quantity === 'number' ? `${event.quantity > 0 ? '+' : ''}${formatNumber(event.quantity)}` : event.usage?.map((use) => `${use.quantity} ${use.unit} ${use.itemName}`).join(', '), event.reason, event.note, event.countedBy && `counted by ${event.countedBy}`, event.by && `by ${event.by}`].filter(Boolean).join(' · ') })),
     ...state.countSessions.map((session) => ({ kind: 'Count', time: session.reviewedAt || session.submittedAt, title: `Physical count · ${session.status}`, detail: `${Object.keys(session.counts).length} items · counted by ${session.countedBy || 'not given'}${session.reviewedBy ? ` · reviewed by ${session.reviewedBy}` : ''}` })),
     ...state.recipes.filter((recipe) => recipe.savedBy).map((recipe) => ({ kind: 'Recipe', time: recipe.effectiveFrom, title: `${recipe.name} · ${prettyTemperature(recipe.temperature)} · ${recipe.versionLabel}`, detail: `${recipe.changeNote} · by ${recipe.savedBy}` })),

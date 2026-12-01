@@ -27,7 +27,8 @@ function choicesFor(state, product, option) {
 // special or a drink turned off on this iPad shows up there within a few seconds.
 export function orderingMenu(state) {
   const special = specialName(state);
-  const items = state.menuItems.filter((entry) => entry.active).sort((a, b) => a.order - b.order).map((menuItem) => {
+  // Punch cards are sold at the register, not ordered online.
+  const items = state.menuItems.filter((entry) => entry.active && entry.kind !== 'card').sort((a, b) => a.order - b.order).map((menuItem) => {
     const variants = state.products.filter((product) => product.menuItemId === menuItem.id && product.active);
     if (!variants.length) return null;
     const isSpecial = menuItem.id === SPECIAL_MENU_ID;

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACTIVE_STATUSES, POLL_SECONDS, STATUS_LABELS, callLink, inOrderWindow, linkReady, minutesUntil, orderDetails, orderSaleParts, orderSettings, orderingMenu, saleForOrder, sortOrders } from './orders';
 import { Modal, timeLabel } from './ui';
+import { isDrink } from './sales';
 import { PauseIcon, PlayIcon } from './icons';
 
 /* ---------- Sound ---------- */
@@ -155,7 +156,7 @@ export function NewOrderAlert({ orders, onShowAll }) {
 }
 
 // The list of orders waiting, in pickup order. "Paid — record sale" records it like any sale;
-// an order paid before it's ready stays here until Handed over.
+// "Paid with punch card" records a drink at $0. An order paid before it's ready stays here until Handed over.
 export function OrdersPanel({ state, orders, onRecord, onClose }) {
   const [now, setNow] = useState(() => new Date());
   const [confirming, setConfirming] = useState(null);
@@ -181,7 +182,10 @@ export function OrdersPanel({ state, orders, onRecord, onClose }) {
             {order.status === 'making' && <button className="button primary" onClick={() => orders.setStatus(order, 'ready')}>Ready</button>}
             {parts.problem
               ? <><span className="order-note warning-text">{parts.problem} Record it with the drink buttons, then tap Done.</span><button className="button secondary" onClick={() => orders.setStatus(order, 'picked-up')}>Done</button></>
-              : <button className="button primary paid-button" onClick={() => onRecord(order, parts)}>Paid — record sale</button>}
+              : <>
+                <button className="button primary paid-button" onClick={() => onRecord(order, parts)}>Paid — record sale</button>
+                {isDrink(state, parts.product) && <button className="button secondary" onClick={() => onRecord(order, parts, { punchCard: true })}>Paid with punch card</button>}
+              </>}
             {order.status === 'ready' && <button className="button secondary" onClick={() => setConfirming({ order, status: 'not-picked-up' })}>Not picked up</button>}
             {order.status !== 'ready' && <button className="button secondary" onClick={() => setConfirming({ order, status: 'declined' })}>Can't make it</button>}
           </>}

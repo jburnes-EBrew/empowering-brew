@@ -3,7 +3,7 @@ import { BackIcon, CheckIcon, ClipboardIcon, DownloadIcon, DrinkIcon, HeatIcon, 
 import { saveState, hashPin, uid } from './storage';
 import { changeChoices, currentRecipe } from './estimates';
 import { backupDue, dateStamp, fullBackupText, saveFile } from './backup';
-import { INVENTORY_CATEGORIES, SPECIAL_MENU_ID } from './data';
+import { INVENTORY_CATEGORIES, PUNCHES_PER_CARD, PUNCH_CARD_PRODUCT_ID, SPECIAL_MENU_ID } from './data';
 import { Brand, Credit, LogoFull, Modal, oneLine, prettyTemperature, productLabel, specialName, todayLabel } from './ui';
 import { additionsFor, isDrink as isDrinkIn, makeSale, salesSlots } from './sales';
 import { NewOrderAlert, OrderBanner, OrdersButton, OrdersPanel, useOnlineOrders } from './onlineOrders';
@@ -73,6 +73,8 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   const [lastSaleId, setLastSaleId] = useState(null);
   const [decaf, setDecaf] = useState(false);
   const [studentDrink, setStudentDrink] = useState(false);
+  const [punchCard, setPunchCard] = useState(false);
+  const [punchChoiceOpen, setPunchChoiceOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(timer); }, []);
@@ -86,22 +88,35 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
   const recordSale = (product, option = null, changes = []) => {
     const madeDecaf = decaf && isDrink(product);
     const free = studentDrink && isDrink(product);
-    const sale = makeSale(state, product, option, changes, { decaf: madeDecaf, studentDrink: free });
+    const punched = punchCard && isDrink(product);
+    const sale = makeSale(state, product, option, changes, { decaf: madeDecaf, studentDrink: free, punchCard: punched });
     setState((current) => ({ ...current, sales: [...current.sales, sale] }));
     setLastSaleId(sale.id);
     if (madeDecaf) setDecaf(false);
     if (free) setStudentDrink(false);
-    setMessage(`${[productLabel(state, product), option, ...changes, madeDecaf && 'Decaf', free && 'Student drink ($0)'].filter(Boolean).join(' · ')} recorded`);
+    if (punched) setPunchCard(false);
+    setMessage(`${[productLabel(state, product), option, ...changes, madeDecaf && 'Decaf', free && 'Student drink ($0)', punched && 'Punch card ($0)'].filter(Boolean).join(' · ')} recorded`);
   };
 
+  // A drink is either a free student drink or paid with a punch, never both.
+  const toggleStudentDrink = () => { setStudentDrink(!studentDrink); setPunchCard(false); };
+  const usePunch = () => { setPunchCard(true); setStudentDrink(false); setPunchChoiceOpen(false); };
+  const sellPunchCard = () => {
+    const card = state.products.find((product) => product.id === PUNCH_CARD_PRODUCT_ID);
+    setPunchChoiceOpen(false);
+    if (card) recordSale(card);
+  };
+  const punchCardProduct = state.products.find((product) => product.id === PUNCH_CARD_PRODUCT_ID && product.active && state.menuItems.some((entry) => entry.id === product.menuItemId && entry.active));
+
   // An online order is paid for at pickup and recorded like any sale, with the order's own
-  // flavor, changes and decaf. The Decaf and Student drink toggles are left for the next tapped drink.
+  // flavor, changes and decaf, paid in money or with a punch card. The Decaf, Student drink and
+  // Punch card toggles are left for the next tapped drink.
   // Paid before the drink is ready: it stays on the list with its details until Handed over.
-  const recordOrder = (order, { product, option, changes, decaf: orderDecaf }) => {
-    const sale = makeSale(state, product, option, changes, { decaf: orderDecaf, orderId: order.id });
+  const recordOrder = (order, { product, option, changes, decaf: orderDecaf }, { punchCard: punched = false } = {}) => {
+    const sale = makeSale(state, product, option, changes, { decaf: orderDecaf, punchCard: punched, orderId: order.id });
     setState((current) => ({ ...current, sales: [...current.sales, sale] }));
     setLastSaleId(sale.id);
-    setMessage(`Online order for ${order.name}: ${[productLabel(state, product), option, ...changes, orderDecaf && 'Decaf'].filter(Boolean).join(' · ')} recorded`);
+    setMessage(`Online order for ${order.name}: ${[productLabel(state, product), option, ...changes, orderDecaf && 'Decaf', sale.punchCard && 'Punch card ($0)'].filter(Boolean).join(' · ')} recorded`);
     if (order.status !== 'ready') {
       if (order.status === 'new') orders.setStatus(order, 'making');
       return;
@@ -140,7 +155,7 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
     setMessage('Full backup saved');
   };
 
-  const pending = [decaf && 'decaf', studentDrink && 'a free student drink ($0)'].filter(Boolean);
+  const pending = [decaf && 'decaf', studentDrink && 'free student drink ($0)', punchCard && 'punch card ($0)'].filter(Boolean);
 
   const switchTo = (temp) => { setTemperature(temp); setMessage(`${prettyTemperature(temp)} drinks`); };
 
@@ -166,18 +181,37 @@ function SalesScreen({ state, setState, orders, onStaff, onCount }) {
       </div>
     </section>
     <footer className={`confirmation-rail ${lastSaleId ? 'has-sale' : ''}`} aria-live="polite">
-      <div className="confirmation-message"><span className="confirm-icon"><CheckIcon size={28} /></span><strong>{pending.length ? `Next drink will be recorded as ${pending.join(' and ')}` : message}</strong></div>
+      <div className="confirmation-message"><span className="confirm-icon"><CheckIcon size={28} /></span><strong>{pending.length ? `Next drink: ${pending.join(' + ')}` : message}</strong></div>
       <div className="rail-actions">
-        <button className={`decaf-button student-button ${studentDrink ? 'on' : ''}`} aria-pressed={studentDrink} onClick={() => setStudentDrink(!studentDrink)}>{studentDrink ? 'Student drink ✓' : 'Student drink'}</button>
+        {punchCardProduct && <button className={`decaf-button punch-button ${punchCard ? 'on' : ''}`} aria-pressed={punchCard} onClick={() => punchCard ? setPunchCard(false) : setPunchChoiceOpen(true)}>{punchCard ? 'Punch card ✓' : 'Punch card'}</button>}
+        <button className={`decaf-button student-button ${studentDrink ? 'on' : ''}`} aria-pressed={studentDrink} onClick={toggleStudentDrink}>{studentDrink ? 'Student drink ✓' : 'Student drink'}</button>
         <button className={`decaf-button ${decaf ? 'on' : ''}`} aria-pressed={decaf} onClick={() => setDecaf(!decaf)}>{decaf ? 'Decaf ✓' : 'Decaf'}</button>
         {due && <button className="backup-button" onClick={saveBackup}><DownloadIcon size={23} /> Save backup</button>}
         <button className="undo-button" disabled={!lastSaleId} onClick={undo}><UndoIcon size={25} /> Undo</button>
       </div>
     </footer>
+    {punchChoiceOpen && punchCardProduct && <PunchCardChoice price={punchCardProduct.price} onUse={usePunch} onSell={sellPunchCard} onClose={() => setPunchChoiceOpen(false)} />}
     {ordersOpen && <OrdersPanel state={state} orders={orders} onRecord={recordOrder} onClose={() => setOrdersOpen(false)} />}
     {!ordersOpen && !optionProduct && orders.alerts.length > 0 && <NewOrderAlert orders={orders} onShowAll={() => { orders.dismissAlerts(); setOrdersOpen(true); }} />}
     {optionProduct && <DrinkPicker title={productLabel(state, optionProduct.product)} options={optionProduct.product.options || []} choices={optionProduct.choices} onClose={() => setOptionProduct(null)} onRecord={(option, changes) => { recordSale(optionProduct.product, option, changes); setOptionProduct(null); }} />}
   </main>;
+}
+
+// Two big choices: punch a card for this drink, or sell a new card.
+function PunchCardChoice({ price, onUse, onSell, onClose }) {
+  return <Modal title="Punch card" onClose={onClose} wide>
+    <div className="punch-choices">
+      <button className="punch-choice" onClick={onUse}>
+        <strong>Use a punch</strong>
+        <span>Punch one snowflake on their card. Then tap the drink. It is recorded as $0.</span>
+      </button>
+      <button className="punch-choice" onClick={onSell}>
+        <strong>Sell a new punch card</strong>
+        <span>Take ${price.toFixed(2)}. The card is good for {PUNCHES_PER_CARD} drinks.</span>
+      </button>
+    </div>
+    <button className="button secondary full-button" onClick={onClose}>Cancel</button>
+  </Modal>;
 }
 
 function ProductButton({ name, special = false, product, onSelect }) {

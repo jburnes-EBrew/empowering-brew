@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { cloneInitialState, fixed, line } from './data';
-import { EXTRA_SHOT, SOY_MILK, changeChoices, latteAdditions, currentRecipe, estimateUsage, inventoryBalances, withChanges } from './estimates';
+import { PUNCH_CARD_MENU_ID, PUNCH_CARD_PRODUCT_ID, cloneInitialState, fixed, line } from './data';
+import { EXTRA_SHOT, SOY_MILK, changeChoices, latteAdditions, currentRecipe, estimateUsage, inventoryBalances, weeklyReport, withChanges } from './estimates';
 import { migrate } from './storage';
-import { ANSWERS_UPDATE, MONTHLY_UPDATE, SLEEVE_STICKER_UPDATE, SPECIAL_BUTTON_UPDATE, TREAT_UPDATE, VANILLA_UPDATE, WORKSHEET_UPDATE, applyAnswersUpdate, applySleeveStickerUpdate, applyWorksheetUpdate } from './updates';
+import { ANSWERS_UPDATE, MONTHLY_UPDATE, PUNCH_CARD_UPDATE, SLEEVE_STICKER_UPDATE, SPECIAL_BUTTON_UPDATE, TREAT_UPDATE, VANILLA_UPDATE, WORKSHEET_UPDATE, applyAnswersUpdate, applyPunchCardUpdate, applySleeveStickerUpdate, applyWorksheetUpdate } from './updates';
+import { makeSale, punchCardTotals, salesSlots } from './sales';
+import { orderingMenu } from './orders';
 
 const fresh = () => migrate(cloneInitialState('2026-10-01T00:00:00.000Z'));
 const product = (state, id) => state.products.find((entry) => entry.id === id);
@@ -119,7 +121,7 @@ describe('monthly special', () => {
     const state = fresh();
     const renamed = { ...state, settings: { ...state.settings, monthlySpecial: 'Peppermint' } };
     expect(migrate(renamed)).toEqual(renamed);
-    expect(renamed.settings.appliedUpdates.slice(-5)).toEqual([MONTHLY_UPDATE, SPECIAL_BUTTON_UPDATE, VANILLA_UPDATE, TREAT_UPDATE, SLEEVE_STICKER_UPDATE]);
+    expect(renamed.settings.appliedUpdates.slice(-6)).toEqual([MONTHLY_UPDATE, SPECIAL_BUTTON_UPDATE, VANILLA_UPDATE, TREAT_UPDATE, SLEEVE_STICKER_UPDATE, PUNCH_CARD_UPDATE]);
   });
 });
 
@@ -206,5 +208,53 @@ describe('drink changes', () => {
     expect(usage['Coffee Reg']).toBe('1.47 oz');
     expect(usage['Soy Milk']).toBe('6.9 oz');
     expect(usage['Whole Milk']).toBeUndefined();
+  });
+});
+
+describe('punch cards', () => {
+  const sell = (state, id, options = {}) => makeSale(state, product(state, id), null, [], options);
+
+  it('adds a $25 punch card that is not a drink button and not on the order page', () => {
+    const state = fresh();
+    expect(product(state, PUNCH_CARD_PRODUCT_ID)).toMatchObject({ price: 25, temperature: 'none', recipeKey: null, active: true });
+    expect(state.menuItems.find((entry) => entry.id === PUNCH_CARD_MENU_ID).kind).toBe('card');
+    expect(salesSlots(state, 'hot').some((slot) => slot.menuItem.id === PUNCH_CARD_MENU_ID)).toBe(false);
+    expect(orderingMenu(state).items.some((item) => item.id === PUNCH_CARD_MENU_ID)).toBe(false);
+  });
+
+  it('runs once and keeps a price staff changed', () => {
+    const state = fresh();
+    const repriced = { ...state, products: state.products.map((entry) => entry.id === PUNCH_CARD_PRODUCT_ID ? { ...entry, price: 20 } : entry) };
+    expect(migrate(repriced)).toEqual(repriced);
+    const rerun = applyPunchCardUpdate({ ...repriced, settings: { ...repriced.settings, appliedUpdates: [] } });
+    expect(rerun.products.filter((entry) => entry.id === PUNCH_CARD_PRODUCT_ID)).toEqual([product(repriced, PUNCH_CARD_PRODUCT_ID)]);
+  });
+
+  it('records a punched drink at $0 that still uses inventory, and never punches the treat', () => {
+    const state = fresh();
+    const paid = sell(state, 'panther-paw-hot');
+    const punched = sell(state, 'panther-paw-hot', { punchCard: true });
+    expect(punched).toMatchObject({ price: 0, punchCard: true });
+    expect(punched.usage).toEqual(paid.usage);
+    expect(sell(state, 'bakery-sweet-treat', { punchCard: true })).toMatchObject({ price: 2.5 });
+    expect(sell(state, 'bakery-sweet-treat', { punchCard: true }).punchCard).toBeUndefined();
+    expect(sell(state, 'panther-paw-hot', { punchCard: true, studentDrink: true })).toMatchObject({ studentDrink: true, price: 0 });
+    expect(sell(state, 'panther-paw-hot', { punchCard: true, studentDrink: true }).punchCard).toBeUndefined();
+  });
+
+  it('counts cards apart from drinks and treats, and tracks punches still owed', () => {
+    const state = fresh();
+    const at = '2026-12-01T16:00:00.000Z'; // a Tuesday
+    const sales = [
+      sell(state, PUNCH_CARD_PRODUCT_ID, { soldAt: at }), sell(state, PUNCH_CARD_PRODUCT_ID, { soldAt: at }),
+      sell(state, 'panther-paw-hot', { punchCard: true, soldAt: at }), sell(state, 'black-coffee-hot', { soldAt: at }),
+      { ...sell(state, PUNCH_CARD_PRODUCT_ID, { soldAt: at }), voidedAt: at },
+    ];
+    const withSales = { ...state, sales };
+    const report = weeklyReport(withSales, new Date(at));
+    expect(report).toMatchObject({ itemsSold: 2, cardsSold: 2, punchDrinks: 1, withoutFullEstimate: 0 });
+    expect(report.rows.some((row) => row.product.id === PUNCH_CARD_PRODUCT_ID)).toBe(false);
+    expect(report.sales.reduce((sum, sale) => sum + sale.price, 0)).toBe(53.5);
+    expect(punchCardTotals(withSales)).toEqual({ cards: 2, punches: 1, owed: 19 });
   });
 });

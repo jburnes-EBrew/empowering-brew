@@ -1,4 +1,4 @@
-import { FLAVOR_NOTE, MONTHLY_SPECIAL, SPECIAL_MENU_ID, SYRUP_NOTE_V1, fixed, line, seedProducts } from './data';
+import { FLAVOR_NOTE, MONTHLY_SPECIAL, PUNCH_CARD_MENU_ID, PUNCH_CARD_PRODUCT_ID, SPECIAL_MENU_ID, SYRUP_NOTE_V1, fixed, line, seedProducts } from './data';
 
 // Owner-supplied data that arrives after the first import. Each update runs once per
 // device (tracked in settings.appliedUpdates) and never overwrites anything staff have
@@ -435,4 +435,21 @@ export function applySleeveStickerUpdate(state, now = new Date().toISOString()) 
   return { ...state, recipes, settings: { ...state.settings, appliedUpdates: [...(state.settings?.appliedUpdates || []), SLEEVE_STICKER_UPDATE] } };
 }
 
-export const applyUpdates = (state, now) => [applyWorksheetUpdate, applyAnswersUpdate, applyMonthlySpecialUpdate, applySpecialButtonUpdate, applyVanillaUpdate, applyTreatUpdate, applySleeveStickerUpdate].reduce((next, update) => update(next, now), state);
+// Punch cards ($25, good for 10 drinks) are sold at the register. The card is its own
+// product with no recipe; a drink paid with a punch is recorded at $0 (sale.punchCard).
+export const PUNCH_CARD_UPDATE = 'punch-card-2026-12';
+
+export function applyPunchCardUpdate(state) {
+  if (state.settings?.appliedUpdates?.includes(PUNCH_CARD_UPDATE)) return state;
+  const hasItem = state.menuItems.some((entry) => entry.id === PUNCH_CARD_MENU_ID);
+  const hasProduct = state.products.some((product) => product.id === PUNCH_CARD_PRODUCT_ID);
+  const order = Math.max(0, ...state.menuItems.map((entry) => entry.order)) + 1;
+  return {
+    ...state,
+    menuItems: hasItem ? state.menuItems : [...state.menuItems, { id: PUNCH_CARD_MENU_ID, name: 'Punch Card', order, kind: 'card', active: true, reviewNote: '' }],
+    products: hasProduct ? state.products : [...state.products, { id: PUNCH_CARD_PRODUCT_ID, menuItemId: PUNCH_CARD_MENU_ID, temperature: 'none', sourceName: '$25 Punch Card', recipeKey: null, reviewNote: '', price: 25, options: [], active: true }],
+    settings: { ...state.settings, appliedUpdates: [...(state.settings?.appliedUpdates || []), PUNCH_CARD_UPDATE] },
+  };
+}
+
+export const applyUpdates = (state, now) => [applyWorksheetUpdate, applyAnswersUpdate, applyMonthlySpecialUpdate, applySpecialButtonUpdate, applyVanillaUpdate, applyTreatUpdate, applySleeveStickerUpdate, applyPunchCardUpdate].reduce((next, update) => update(next, now), state);

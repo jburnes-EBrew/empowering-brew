@@ -152,7 +152,11 @@ export function weeklyReport(state, startDate) {
   const dayIndex = (iso) => (new Date(iso).getDay() + 6) % 7;
   const order = Object.fromEntries(state.menuItems.map((entry) => [entry.id, entry.order]));
   const tempOrder = { hot: 0, iced: 1, none: 2 };
+  // Punch cards sold are money in, not drinks or treats, so they are counted apart.
+  const cardIds = new Set(state.menuItems.filter((entry) => entry.kind === 'card').map((entry) => entry.id));
+  const isCard = (sale) => cardIds.has(sale.menuItemId);
   const rows = state.products
+    .filter((product) => !cardIds.has(product.menuItemId))
     .filter((product) => product.active || sales.some((sale) => sale.productId === product.id))
     .sort((a, b) => (order[a.menuItemId] ?? 999) - (order[b.menuItemId] ?? 999) || tempOrder[a.temperature] - tempOrder[b.temperature])
     .map((product) => {
@@ -165,7 +169,11 @@ export function weeklyReport(state, startDate) {
     const key = `${use.itemId}|${use.unit}`;
     usage[key] = { itemName: use.itemName, unit: use.unit, quantity: round((usage[key]?.quantity || 0) + use.quantity) };
   }
-  return { start, end, sales, rows, usage: Object.values(usage).sort((a, b) => a.itemName.localeCompare(b.itemName)), withoutFullEstimate: sales.filter((sale) => sale.estimateStatus !== 'complete').length };
+  const items = sales.filter((sale) => !isCard(sale));
+  return {
+    start, end, sales, rows, itemsSold: items.length, cardsSold: sales.length - items.length, punchDrinks: sales.filter((sale) => sale.punchCard).length,
+    usage: Object.values(usage).sort((a, b) => a.itemName.localeCompare(b.itemName)), withoutFullEstimate: items.filter((sale) => sale.estimateStatus !== 'complete').length,
+  };
 }
 
 // Reorder list: active items whose estimate is below par, with how many are needed and

@@ -64,7 +64,7 @@ describe('backup files', () => {
     state.sales[0] = { ...state.sales[0], price: 0, studentDrink: true, changes: ['No whipped cream', 'Extra shot'] };
     const row = salesCsvRows(state.sales)[1];
     expect(row[6]).toBe('0.00');
-    expect(row.slice(-2)).toEqual(['No whipped cream; Extra shot', 'Yes']);
+    expect(row.slice(-3)).toEqual(['No whipped cream; Extra shot', 'Yes', '']);
   });
 
   it('round-trips a full backup', () => {

@@ -127,6 +127,13 @@ export const SPECIAL_MENU_ID = 'monthly-special';
 export const MONTHLY_SPECIAL = 'Monthly Special';
 export const optionLabel = (option, special) => option === MONTHLY_SPECIAL && special ? `${special} (Monthly Special)` : option;
 
+// Punch cards are sold at the register ($25 for 10 drinks). The card is a product so its
+// price can change on the Products tab, but it has no button in the drink grid: the sales
+// screen's Punch card button sells one or marks the next drink as paid with a punch.
+export const PUNCH_CARD_MENU_ID = 'punch-card';
+export const PUNCH_CARD_PRODUCT_ID = 'punch-card';
+export const PUNCHES_PER_CARD = 10;
+
 export const INVENTORY_CATEGORIES = ['Coffee & bar', 'Milk & cream', 'Syrups & sauces', 'Toppings & sweeteners', 'Cups & to-go', 'Supplies'];
 
 // `onHand` is the workbook value and becomes the opening balance. Units are blank
