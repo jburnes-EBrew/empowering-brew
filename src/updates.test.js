@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PUNCH_CARD_MENU_ID, PUNCH_CARD_PRODUCT_ID, cloneInitialState, fixed, line } from './data';
 import { EXTRA_SHOT, SOY_MILK, changeChoices, latteAdditions, currentRecipe, estimateUsage, inventoryBalances, weeklyReport, withChanges } from './estimates';
 import { migrate } from './storage';
-import { ANSWERS_UPDATE, MONTHLY_UPDATE, PUNCH_CARD_UPDATE, SLEEVE_STICKER_UPDATE, SPECIAL_BUTTON_UPDATE, TREAT_UPDATE, VANILLA_UPDATE, WORKSHEET_UPDATE, applyAnswersUpdate, applyPunchCardUpdate, applySleeveStickerUpdate, applyWorksheetUpdate } from './updates';
+import { ANSWERS_UPDATE, MONTHLY_UPDATE, PEPPERMINT_UPDATE, PUNCH_CARD_UPDATE, SLEEVE_STICKER_UPDATE, SPECIAL_BUTTON_UPDATE, TREAT_UPDATE, VANILLA_UPDATE, WORKSHEET_UPDATE, applyAnswersUpdate, applyPeppermintUpdate, applyPunchCardUpdate, applySleeveStickerUpdate, applyWorksheetUpdate } from './updates';
 import { makeSale, punchCardTotals, salesSlots } from './sales';
 import { orderingMenu } from './orders';
 
@@ -82,18 +82,23 @@ describe('worksheet and owner-answer updates', () => {
 });
 
 describe('monthly special', () => {
-  it('has its own hot and iced button using the special syrup', () => {
+  it('has its own hot and iced button: Peppermint Mocha from the Dec 2026 card', () => {
     const state = fresh();
-    expect(state.settings.monthlySpecial).toBe('Pumpkin Spice');
+    expect(state.settings.monthlySpecial).toBe('Peppermint Mocha');
     expect(state.menuItems.find((entry) => entry.id === 'monthly-special')).toMatchObject({ active: true, kind: 'drink' });
     expect(product(state, 'latte-flavored-iced').options).not.toContain('Monthly Special');
     for (const temperature of ['hot', 'iced']) {
       const estimate = estimateUsage(recipeFor(state, `monthly-special-${temperature}`), state.inventory, null);
-      expect(estimate.status).toBe('complete');
-      expect(used(estimate)).toMatchObject({ 'Monthly Special Syrup': '0.75 oz', 'Whole Milk': '6.9 oz', 'Coffee Reg': '0.49 oz', Whip: '0.352 oz' });
+      // Crushed candy has no amount or inventory item yet; everything else is counted.
+      expect(estimate.status).toBe('partial');
+      expect(estimate.gaps).toEqual(['Crushed candy: quantity not specified']);
+      expect(used(estimate)).toMatchObject({ 'Monthly Special Syrup': '0.5 oz', 'Chocolate syrup': '0.75 oz', 'Dark Ch Drizzle': '1.38 oz', 'Whole Milk': '6.9 oz', 'Coffee Reg': '0.49 oz', Whip: '0.352 oz' });
       expect(used(estimate)['Vanilla Syrup']).toBeUndefined();
       expect(used(estimate)['Caramel Drizzle']).toBeUndefined();
     }
+    const choices = changeChoices(recipeFor(state, 'monthly-special-hot'), null, state.inventory, { additions: latteAdditions(recipeFor(state, 'latte-flavored-hot')) });
+    expect(choices.remove).toEqual(['No whipped topping', 'No chocolate drizzle', 'No crushed candy']);
+    expect(choices.add).not.toContain('Add chocolate');
     expect(used(estimateUsage(recipeFor(state, 'monthly-special-iced'), state.inventory, null)).Ice).toBe('4 oz');
     expect(inventoryBalances(state)['monthly-special-syrup'].estimate).toBe(0);
   });
@@ -121,7 +126,7 @@ describe('monthly special', () => {
     const state = fresh();
     const renamed = { ...state, settings: { ...state.settings, monthlySpecial: 'Peppermint' } };
     expect(migrate(renamed)).toEqual(renamed);
-    expect(renamed.settings.appliedUpdates.slice(-6)).toEqual([MONTHLY_UPDATE, SPECIAL_BUTTON_UPDATE, VANILLA_UPDATE, TREAT_UPDATE, SLEEVE_STICKER_UPDATE, PUNCH_CARD_UPDATE]);
+    expect(renamed.settings.appliedUpdates.slice(-7)).toEqual([MONTHLY_UPDATE, SPECIAL_BUTTON_UPDATE, VANILLA_UPDATE, TREAT_UPDATE, SLEEVE_STICKER_UPDATE, PUNCH_CARD_UPDATE, PEPPERMINT_UPDATE]);
   });
 });
 
@@ -256,5 +261,54 @@ describe('punch cards', () => {
     expect(report.rows.some((row) => row.product.id === PUNCH_CARD_PRODUCT_ID)).toBe(false);
     expect(report.sales.reduce((sum, sale) => sum + sale.price, 0)).toBe(53.5);
     expect(punchCardTotals(withSales)).toEqual({ cards: 2, punches: 1, owed: 19 });
+  });
+});
+
+describe('peppermint mocha and hot chocolate (Dec 2026)', () => {
+  // Every other update applied, this one not yet: what an iPad has before this deploy.
+  const beforeUpdate = () => {
+    const seed = cloneInitialState('2026-10-01T00:00:00.000Z');
+    const state = migrate({ ...seed, settings: { ...seed.settings, appliedUpdates: [PEPPERMINT_UPDATE] } });
+    return { ...state, settings: { ...state.settings, monthlySpecial: 'Pumpkin Spice', appliedUpdates: state.settings.appliedUpdates.filter((id) => id !== PEPPERMINT_UPDATE) } };
+  };
+
+  it('updates the special on an iPad that has the Pumpkin Spice recipe', () => {
+    const state = beforeUpdate();
+    expect(state.menuItems.some((entry) => entry.id === 'hot-chocolate')).toBe(false);
+    const after = applyPeppermintUpdate(state, '2026-12-03T15:00:00.000Z');
+    expect(after.settings.monthlySpecial).toBe('Peppermint Mocha');
+    expect(recipeFor(after, 'monthly-special-iced').versionLabel).toBe('Peppermint Mocha (Dec 2026)');
+    expect(after.recipes.find((recipe) => recipe.versionId === recipeFor(state, 'monthly-special-iced').versionId).supersededAt).toBe('2026-12-03T15:00:00.000Z');
+    expect(after.sales).toBe(state.sales);
+  });
+
+  it('adds a hot-only $3.50 Hot Chocolate after Hot Tea, with Plain or Peppermint', () => {
+    const state = fresh();
+    expect(product(state, 'hot-chocolate-hot')).toMatchObject({ price: 3.5, temperature: 'hot', options: ['Plain', 'Peppermint'], active: true });
+    expect(state.products.filter((entry) => entry.menuItemId === 'hot-chocolate')).toHaveLength(1);
+    const names = salesSlots(state, 'hot').map((slot) => slot.menuItem.id);
+    expect(names.indexOf('hot-chocolate')).toBe(names.indexOf('hot-tea') + 1);
+    expect(salesSlots(state, 'iced').find((slot) => slot.menuItem.id === 'hot-chocolate').product).toBeNull();
+    expect(orderingMenu(state).items.find((item) => item.id === 'hot-chocolate').variants[0].options.map((option) => option.value)).toEqual(['Plain', 'Peppermint']);
+  });
+
+  it('counts milk, whip, marshmallows and peppermint only when chosen', () => {
+    const state = fresh();
+    const recipe = recipeFor(state, 'hot-chocolate-hot');
+    const plain = used(estimateUsage(recipe, state.inventory, 'Plain'));
+    expect(plain).toMatchObject({ 'Whole Milk': '8.9 oz', 'Hot cups': '1 each', 'Hot Cup Sleeves': '1 each', Marshmallows: '2 oz', Whip: '0.352 oz' });
+    expect(plain['Monthly Special Syrup']).toBeUndefined();
+    expect(used(estimateUsage(recipe, state.inventory, 'Peppermint'))['Monthly Special Syrup']).toBe('0.5 oz');
+    expect(changeChoices(recipe, 'Peppermint', state.inventory).remove).toEqual(['No whipped topping', 'No mini marshmallows']);
+  });
+
+  it('leaves a special recipe staff saved, and a flavor name staff typed', () => {
+    const state = beforeUpdate();
+    const current = recipeFor(state, 'monthly-special-hot');
+    const edited = { ...state, settings: { ...state.settings, monthlySpecial: 'Gingerbread' }, recipes: state.recipes.map((recipe) => recipe === current ? { ...recipe, savedBy: 'Staff' } : recipe) };
+    const after = applyPeppermintUpdate(edited);
+    expect(after.settings.monthlySpecial).toBe('Gingerbread');
+    expect(after.recipes.filter((recipe) => recipe.recipeKey === 'monthly-special-hot' && !recipe.supersededAt)).toHaveLength(1);
+    expect(applyPeppermintUpdate(after)).toBe(after);
   });
 });

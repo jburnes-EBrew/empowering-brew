@@ -241,7 +241,7 @@ function PunchCardChoice({ price, onUse, onSell, onClose }) {
 function ProductButton({ name, special = false, product, onSelect }) {
   const label = oneLine(name).toLowerCase();
   let type = 'latte';
-  if (label.includes('mocha')) type = 'mocha';
+  if (label.includes('mocha') || label.includes('chocolate')) type = 'mocha';
   if (label.includes('caramel')) type = 'caramel';
   if (label.includes('black coffee')) type = 'black';
   if (label.includes('tea')) type = 'tea';

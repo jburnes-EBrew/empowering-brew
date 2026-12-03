@@ -452,4 +452,72 @@ export function applyPunchCardUpdate(state) {
   };
 }
 
-export const applyUpdates = (state, now) => [applyWorksheetUpdate, applyAnswersUpdate, applyMonthlySpecialUpdate, applySpecialButtonUpdate, applyVanillaUpdate, applyTreatUpdate, applySleeveStickerUpdate, applyPunchCardUpdate].reduce((next, update) => update(next, now), state);
+// December 2026: the monthly special is now Peppermint Mocha, from the owner's recipe card:
+// 3 pumps chocolate, 2 pumps peppermint (the Monthly Special Syrup bottle), whip, chocolate
+// drizzle and crushed candy. The drink box's Take off choices come from this recipe.
+// The card gives no amount for the crushed candy and it isn't an inventory item yet.
+export const PEPPERMINT_UPDATE = 'peppermint-hot-chocolate-2026-12';
+const PEPPERMINT_LABEL = 'Peppermint Mocha (Dec 2026)';
+const HOT_CHOCOLATE_ID = 'hot-chocolate';
+const HOT_CHOCOLATE_OPTIONS = ['Plain', 'Peppermint'];
+const CARD_SOURCE = 'Owner recipe card (Dec 2026)';
+
+function peppermintMochaLines(lines) {
+  const base = lines.filter((entry) => entry.itemId !== SPECIAL_ITEM_ID && entry.id !== 'flavor-special');
+  return [
+    ...base,
+    confirmed(line('chocolate', 'syrup', 'Chocolate syrup', fixed(3), 'pump', 'chocolate-syrup')),
+    confirmed(line('flavor-special', 'syrup', 'Monthly Special Syrup (peppermint)', fixed(2), 'pump', SPECIAL_ITEM_ID)),
+    confirmed(line('drizzle-chocolate', 'topping', 'Chocolate drizzle', fixed(2), 'Tbs', 'dark-ch-drizzle')),
+    line('crushed-candy', 'topping', 'Crushed candy', null, '', null, 'The card gives no amount, and crushed candy is not an inventory item yet.'),
+  ];
+}
+
+// Hot chocolate, hot only, $3.50. Milk is the hot latte's 6.9 oz plus 2 oz (owner, Dec 2026).
+// Peppermint is a flavor choice while the Monthly Special Syrup bottle is peppermint.
+function hotChocolateRecipe(now) {
+  return {
+    ...recipeVersion({ version: 1, effectiveFrom: now, changeNote: 'Peppermint Hot Coco card: warm milk, 2 heaping scoops cocoa, 2 pumps peppermint, whip and marshmallows.' }, {
+      versionId: `${HOT_CHOCOLATE_ID}-hot-v1`, recipeKey: `${HOT_CHOCOLATE_ID}-hot`, name: 'Hot Chocolate', temperature: 'hot', cupType: 'Hot cup', lines: [
+        cup(true),
+        { ...line('lid', 'consumable', 'Lid', fixed(1), 'each'), excluded: true, note: LIDS_NOTE },
+        sleeve(),
+        confirmed(line('sleeve-sticker', 'consumable', 'Large Empowering Brew sticker (on the sleeve)', fixed(1), 'each', 'stickers-large')),
+        { ...confirmed(line('milk', 'milk', 'Warm milk', fixed(8.9), 'oz', 'whole-milk')), note: 'The hot latte\'s 6.9 oz plus 2 oz.' },
+        line('cocoa', 'other', 'Hot cocoa mix (heaping scoops)', fixed(2), 'scoop', 'hot-coco', 'To count cocoa, weigh a heaping scoop and enter the amount in ounces.'),
+        forOptions(confirmed(line('flavor-peppermint', 'syrup', 'Monthly Special Syrup (peppermint)', fixed(2), 'pump', SPECIAL_ITEM_ID)), ['Peppermint']),
+        confirmed(line('whip', 'topping', 'Whipped topping', fixed(4), 'Tbs', 'whip')),
+        confirmed(line('marshmallows', 'topping', 'Mini marshmallows', fixed(2), 'oz', 'marshmallows')),
+      ] }),
+    versionLabel: 'Hot chocolate (Dec 2026)', sourceDocument: CARD_SOURCE,
+  };
+}
+
+export function applyPeppermintUpdate(state, now = new Date().toISOString()) {
+  if (state.settings?.appliedUpdates?.includes(PEPPERMINT_UPDATE)) return state;
+  const supersede = new Set();
+  const added = [];
+  for (const recipe of state.recipes) {
+    if (recipe.supersededAt || recipe.savedBy || !recipe.recipeKey.startsWith(`${SPECIAL_MENU_ID}-`)) continue;
+    supersede.add(recipe.versionId);
+    added.push({ ...recipe, versionId: `${recipe.recipeKey}-peppermint-v${recipe.version + 1}`, version: recipe.version + 1, versionLabel: PEPPERMINT_LABEL, sourceDocument: CARD_SOURCE, effectiveFrom: now,
+      changeNote: 'Peppermint Mocha: 3 pumps chocolate, 2 pumps peppermint, whip, chocolate drizzle, crushed candy.', lines: peppermintMochaLines(recipe.lines) });
+  }
+  let recipes = [...state.recipes.map((recipe) => supersede.has(recipe.versionId) ? { ...recipe, supersededAt: now } : recipe), ...added];
+  let { menuItems, products } = state;
+  if (!menuItems.some((entry) => entry.id === HOT_CHOCOLATE_ID)) {
+    // Right after Hot Tea; everything after it moves down one place.
+    const after = menuItems.find((entry) => entry.id === 'hot-tea')?.order ?? Math.max(0, ...menuItems.map((entry) => entry.order));
+    menuItems = [...menuItems.map((entry) => entry.order > after ? { ...entry, order: entry.order + 1 } : entry), { id: HOT_CHOCOLATE_ID, name: 'Hot Chocolate', order: after + 1, kind: 'drink', active: true, reviewNote: '' }];
+  }
+  if (!products.some((product) => product.menuItemId === HOT_CHOCOLATE_ID)) {
+    products = [...products, { id: `${HOT_CHOCOLATE_ID}-hot`, menuItemId: HOT_CHOCOLATE_ID, temperature: 'hot', sourceName: 'Hot Chocolate', recipeKey: `${HOT_CHOCOLATE_ID}-hot`, reviewNote: '', price: 3.5, options: HOT_CHOCOLATE_OPTIONS, active: true }];
+  }
+  if (!recipes.some((recipe) => recipe.recipeKey === `${HOT_CHOCOLATE_ID}-hot`)) recipes = [...recipes, hotChocolateRecipe(now)];
+  // Only the starting name changes; a flavor staff typed in stays.
+  const name = state.settings?.monthlySpecial?.trim();
+  const monthlySpecial = !name || name === 'Pumpkin Spice' ? 'Peppermint Mocha' : state.settings.monthlySpecial;
+  return { ...state, menuItems, products, recipes, settings: { ...state.settings, monthlySpecial, appliedUpdates: [...(state.settings?.appliedUpdates || []), PEPPERMINT_UPDATE] } };
+}
+
+export const applyUpdates = (state, now) => [applyWorksheetUpdate, applyAnswersUpdate, applyMonthlySpecialUpdate, applySpecialButtonUpdate, applyVanillaUpdate, applyTreatUpdate, applySleeveStickerUpdate, applyPunchCardUpdate, applyPeppermintUpdate].reduce((next, update) => update(next, now), state);
